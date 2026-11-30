@@ -20,6 +20,7 @@
 ## Backend
 - type Fastify routes with `@fastify/type-provider-json-schema-to-ts`, JSON schemas using `as const`, and `FastifyPluginAsyncJsonSchemaToTs`
 - use Zod for runtime validation outside Fastify routes and infer corresponding types with `z.infer`
+- keep Fastify routes focused on HTTP concerns
 
 ## Frontend
 - minimise frontend maintenance overhead and developer cognitive load
