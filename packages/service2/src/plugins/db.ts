@@ -1,22 +1,22 @@
 import fp from 'fastify-plugin';
-import { createPrismaClient, PrismaClient } from '@vbdhub/db';
+import { createDatabase, type Database } from '@vbdhub/db';
 
 export default fp(
   async (fastify) => {
-    const prisma = createPrismaClient();
+    const db = createDatabase();
 
-    fastify.decorate('prisma', prisma);
+    fastify.decorate('db', db);
 
     fastify.addHook('onClose', async (fastifyInstance) => {
-      await fastifyInstance.prisma.$disconnect();
+      await fastifyInstance.db.destroy();
     });
   },
-  { name: 'prisma' }
+  { name: 'db' }
 );
 
 // When using .decorate you have to specify added properties for TypeScript
 declare module 'fastify' {
   export interface FastifyInstance {
-    prisma: PrismaClient;
+    db: Database;
   }
 }

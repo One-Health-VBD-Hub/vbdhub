@@ -1,0 +1,13 @@
+{
+  "customImports": {
+    "UtcTimestamp": "./column-types.js"
+  },
+  "dateParser": "string",
+  "dialect": "postgres",
+  "includePattern": "public.*",
+  "excludePattern": "public.{_prisma_migrations,schema_migrations,spatial_ref_sys,geometry_columns,geography_columns,raster_columns,raster_overviews}",
+  "outFile": "src/schema.ts",
+  "typeMapping": {
+    "timestamp": "UtcTimestamp"
+  }
+}

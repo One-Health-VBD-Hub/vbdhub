@@ -1,4 +1,5 @@
-import { createPrismaClient, type DatasetCategory, type Prisma } from '@vbdhub/db';
+import { createDatabase, type DatasetCategory } from '@vbdhub/db';
+import { upsertDatasetRow } from './shared/dataset.js';
 import ky from 'ky';
 import { z } from 'zod';
 import { createDatasetTaxaLinker } from './shared/taxonomy.js';
@@ -15,7 +16,7 @@ const vecDynIdsResponseSchema = z.looseObject({
   ids: z.array(z.coerce.number().int())
 });
 
-const vecDynDetailResultsSchema = z.looseObject({
+const vecDynDetailResultsSchema = z.object({
   Id: z.coerce.number().int().optional(),
   Species: z
     .array(z.string())
@@ -33,7 +34,7 @@ const vecDynDetailResultsSchema = z.looseObject({
     .array(z.string())
     .nullish()
     .transform((value) => value ?? [])
-});
+}).catchall(z.json());
 
 const vecDynDetailResponseSchema = z.looseObject({
   results: vecDynDetailResultsSchema.nullish()
@@ -43,7 +44,7 @@ const vecDynMapResponseSchema = z.array(
   z.tuple([z.union([z.string(), z.number()]), z.union([z.string(), z.number()])])
 );
 
-const vecDynCsvConsistentDataSchema = z.looseObject({
+const vecDynCsvConsistentDataSchema = z.object({
   email: nullableStringSchema.optional(),
   title: nullableStringSchema.optional(),
   description: nullableStringSchema.optional(),
@@ -64,7 +65,7 @@ const vecDynCsvConsistentDataSchema = z.looseObject({
   location_description: nullableStringSchema.optional(),
   doi: nullableStringSchema.optional(),
   citation: nullableStringSchema.optional()
-});
+}).catchall(z.json());
 
 const vecDynCsvResponseSchema = z.looseObject({
   count: z.coerce.number().int(),
@@ -86,8 +87,8 @@ type VecDynSpeciesByDateResponse = z.infer<typeof vecDynSpeciesByDateResponseSch
 export const vdSyncJob: JobDefinition = {
   name: 'vd',
   async run({ logger }) {
-    const prisma = createPrismaClient();
-    const linkDatasetTaxa = createDatasetTaxaLinker(prisma);
+    const db = createDatabase();
+    const linkDatasetTaxa = createDatasetTaxaLinker(db);
     let failed = 0;
 
     try {
@@ -151,7 +152,7 @@ export const vdSyncJob: JobDefinition = {
               speciesCount: temporalCoverage.speciesCount
             },
             mapPointCount: coordinates.length
-          } as unknown as Prisma.InputJsonObject;
+          };
           const datasetData = {
             category: VECDYN_CATEGORY,
             title,
@@ -165,22 +166,9 @@ export const vdSyncJob: JobDefinition = {
             raw: rawPayload
           };
 
-          const dataset = await prisma.dataset.upsert({
-            where: {
-              sourceDb_sourceKey: {
-                sourceDb: VECDYN_SOURCE_DB,
-                sourceKey
-              }
-            },
-            create: {
-              sourceDb: VECDYN_SOURCE_DB,
-              sourceKey,
-              ...datasetData
-            },
-            update: datasetData
-          });
+          const dataset = await upsertDatasetRow(db, VECDYN_SOURCE_DB, sourceKey, datasetData);
 
-          await upsertSpatialGeometry(prisma, dataset.id, coordinates);
+          await upsertSpatialGeometry(db, dataset.id, coordinates);
           const linkedTaxa = await linkDatasetTaxa(dataset.id, speciesNames);
 
           logger.info(
@@ -202,7 +190,7 @@ export const vdSyncJob: JobDefinition = {
 
       if (failed > 0) throw new Error(`VecDyn dataset sync failures: ${failed}`);
     } finally {
-      await prisma.$disconnect();
+      await db.destroy();
     }
   }
 };

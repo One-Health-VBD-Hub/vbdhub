@@ -8,10 +8,10 @@ export default fp(
   async (fastify) => {
     fastify.decorate(
       'searchService',
-      buildSearchService({ prisma: fastify.prisma, cache: fastify.cache })
+      buildSearchService({ db: fastify.db, cache: fastify.cache })
     );
   },
-  { name: 'search', dependencies: ['prisma', 'cache'] }
+  { name: 'search', dependencies: ['db', 'cache'] }
 );
 
 declare module 'fastify' {
