@@ -1,4 +1,4 @@
-import { createPrismaClient } from '@vbdhub/db';
+import type { Database } from '@vbdhub/db';
 import ky from 'ky';
 import { z } from 'zod';
 
@@ -158,7 +158,7 @@ async function fetchGlobalNamesBatch(
 }
 
 export function createDatasetTaxaLinker(
-  prisma: ReturnType<typeof createPrismaClient>,
+  db: Database,
   options?: ResolveGbifTaxaOptions
 ): (datasetId: string, speciesNames: string[]) => Promise<number> {
   // Caches resolved taxa for the lifetime of a job so repeated species across datasets do not repeatedly call Global Names API
@@ -199,7 +199,7 @@ export function createDatasetTaxaLinker(
       if (!persistedTaxonIds.has(gbifTaxonId)) {
         // Creates or updates the taxon and its ancestors in the local taxonomy table, so that
         // the dataset-taxon link can be created
-        await upsertResolvedTaxon(prisma, resolvedTaxon);
+        await upsertResolvedTaxon(db, resolvedTaxon);
         persistedTaxonIds.add(gbifTaxonId);
       }
 
@@ -209,13 +209,11 @@ export function createDatasetTaxaLinker(
     if (uniqueTaxonIds.size === 0) return 0;
 
     // Create missing dataset-taxon links in bulk, skipping duplicates
-    await prisma.datasetTaxon.createMany({
-      data: Array.from(uniqueTaxonIds, (gbifTaxonId) => ({
-        datasetId,
-        gbifTaxonId
-      })),
-      skipDuplicates: true
-    });
+    await db
+      .insertInto('DatasetTaxon')
+      .values(Array.from(uniqueTaxonIds, (gbifTaxonId) => ({ datasetId, gbifTaxonId })))
+      .onConflict((oc) => oc.columns(['datasetId', 'gbifTaxonId']).doNothing())
+      .execute();
 
     return uniqueTaxonIds.size;
   };
@@ -390,18 +388,18 @@ function toSupportedTaxonRank(rank: string | null | undefined): SupportedTaxonRa
 }
 
 async function upsertResolvedTaxon(
-  prisma: ReturnType<typeof createPrismaClient>,
+  db: Database,
   resolved: ResolvedGbifTaxon
 ): Promise<void> {
   for (const ancestor of resolved.ancestors) {
-    await upsertTaxonRow(prisma, ancestor);
+    await upsertTaxonRow(db, ancestor);
   }
 
-  await upsertTaxonRow(prisma, resolved.taxon);
+  await upsertTaxonRow(db, resolved.taxon);
 }
 
 async function upsertTaxonRow(
-  prisma: ReturnType<typeof createPrismaClient>,
+  db: Database,
   row: TaxonUpsertRow
 ): Promise<void> {
   const data = {
@@ -417,12 +415,9 @@ async function upsertTaxonRow(
     genusId: row.genusId
   };
 
-  await prisma.taxon.upsert({
-    where: { gbifTaxonId: row.gbifTaxonId },
-    create: {
-      gbifTaxonId: row.gbifTaxonId,
-      ...data
-    },
-    update: data
-  });
+  await db
+    .insertInto('Taxon')
+    .values({ gbifTaxonId: row.gbifTaxonId, ...data })
+    .onConflict((oc) => oc.column('gbifTaxonId').doUpdateSet(data))
+    .execute();
 }

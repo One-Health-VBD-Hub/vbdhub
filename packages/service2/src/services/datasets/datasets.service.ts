@@ -1,4 +1,4 @@
-import { PrismaClient, type DatasetCategory, type SourceDb } from '@vbdhub/db';
+import type { Database, DatasetCategory, SourceDb } from '@vbdhub/db';
 import type Keyv from 'keyv';
 import { sanitizeHtmlText } from '../../common/html';
 
@@ -7,7 +7,7 @@ const GBIF_REQUEST_TIMEOUT_MS = 10_000;
 const GBIF_DATASET_DETAIL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 interface BuildDatasetServiceOptions {
-  prisma: PrismaClient;
+  db: Database;
   cache: Keyv;
 }
 
@@ -117,7 +117,7 @@ export const getCachedGbifDatasetDetail = async ({
 };
 
 export const buildDatasetService = ({
-  prisma,
+  db: database,
   cache
 }: BuildDatasetServiceOptions) => {
   const getGbifDatasetDetail = async (
@@ -138,28 +138,25 @@ export const buildDatasetService = ({
     sourceKey: string;
     db: Exclude<SourceDb, 'gbif'>;
   }): Promise<DatasetDetail> => {
-    const dataset = await prisma.dataset.findUnique({
-      where: {
-        sourceDb_sourceKey: {
-          sourceDb: db,
-          sourceKey
-        }
-      },
-      select: {
-        sourceKey: true,
-        sourceDb: true,
-        title: true,
-        description: true,
-        category: true,
-        doi: true,
-        publisher: true,
-        publishedAt: true,
-        temporalStart: true,
-        temporalEnd: true,
-        sourceUrl: true,
-        license: true
-      }
-    });
+    const dataset = await database
+      .selectFrom('Dataset')
+      .select([
+        'sourceKey',
+        'sourceDb',
+        'title',
+        'description',
+        'category',
+        'doi',
+        'publisher',
+        'publishedAt',
+        'temporalStart',
+        'temporalEnd',
+        'sourceUrl',
+        'license'
+      ])
+      .where('sourceDb', '=', db)
+      .where('sourceKey', '=', sourceKey)
+      .executeTakeFirst();
 
     if (!dataset) {
       throw new DatasetNotFoundError(
@@ -177,8 +174,8 @@ export const buildDatasetService = ({
       doi: dataset.doi ?? undefined,
       publisher: dataset.publisher ?? undefined,
       publishedAt: toIsoDateStringOrUndefined(dataset.publishedAt ?? undefined),
-      temporalStart: dataset.temporalStart?.toISOString().slice(0, 10),
-      temporalEnd: dataset.temporalEnd?.toISOString().slice(0, 10),
+      temporalStart: dataset.temporalStart ?? undefined,
+      temporalEnd: dataset.temporalEnd ?? undefined,
       sourceUrl: dataset.sourceUrl ?? undefined,
       license: dataset.license ?? undefined
     };
