@@ -1,4 +1,5 @@
-import { createPrismaClient, type DatasetCategory, type Prisma } from '@vbdhub/db';
+import { createDatabase, type DatasetCategory, type Database } from '@vbdhub/db';
+import { upsertDatasetRow } from './shared/dataset.js';
 import ky, { HTTPError } from 'ky';
 import { z } from 'zod';
 import { createDatasetTaxaLinker } from './shared/taxonomy.js';
@@ -100,8 +101,8 @@ type PxStatusErrorPayload = z.infer<typeof pxStatusErrorPayloadSchema>;
 export const pxSyncJob: JobDefinition = {
   name: 'px',
   async run({ logger }) {
-    const prisma = createPrismaClient();
-    const linkDatasetTaxa = createDatasetTaxaLinker(prisma, {
+    const db = createDatabase();
+    const linkDatasetTaxa = createDatasetTaxaLinker(db, {
       batchSize: GLOBALNAMES_BATCH_SIZE,
       retryAttempts: GLOBALNAMES_RETRY_ATTEMPTS
     });
@@ -153,7 +154,7 @@ export const pxSyncJob: JobDefinition = {
                 );
                 return;
               }
-              const dataset = await upsertDataset(prisma, compactDataset, detail);
+              const dataset = await upsertDataset(db, compactDataset, detail);
               const taxaLinked = await linkDatasetTaxa(dataset.id, speciesNames);
 
               counters.synced += 1;
@@ -219,7 +220,7 @@ export const pxSyncJob: JobDefinition = {
         throw new Error(`ProteomeXchange dataset sync failures: ${counters.failed}`);
       }
     } finally {
-      await prisma.$disconnect();
+      await db.destroy();
     }
   }
 };
@@ -320,7 +321,7 @@ async function fetchPxDatasetDetail(accession: string): Promise<PxDetailResponse
 }
 
 async function upsertDataset(
-  prisma: ReturnType<typeof createPrismaClient>,
+  db: Database,
   compact: PxCompactDataset,
   detail: PxDetailResponse
 ) {
@@ -337,14 +338,14 @@ async function upsertDataset(
   const keywords = extractKeywords(detail, compact.keywordSummary);
 
   const rawPayload = {
-    compact,
+    compact: { ...compact },
     detail,
     normalized: {
       species: speciesNames,
       instruments,
       keywords
     }
-  } as unknown as Prisma.InputJsonObject;
+  };
   const datasetData = {
     category: PX_CATEGORY,
     title,
@@ -356,20 +357,7 @@ async function upsertDataset(
     raw: rawPayload
   };
 
-  return prisma.dataset.upsert({
-    where: {
-      sourceDb_sourceKey: {
-        sourceDb: PX_SOURCE_DB,
-        sourceKey
-      }
-    },
-    create: {
-      sourceDb: PX_SOURCE_DB,
-      sourceKey,
-      ...datasetData
-    },
-    update: datasetData
-  });
+  return upsertDatasetRow(db, PX_SOURCE_DB, sourceKey, datasetData);
 }
 
 function extractSpeciesNames(detail: PxDetailResponse): string[] {

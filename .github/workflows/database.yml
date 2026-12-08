@@ -1,0 +1,33 @@
+name: Database
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: vbdhub_cutover_validation
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/vbdhub_cutover_validation?sslmode=disable
+      TZ: Pacific/Auckland
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - run: pnpm db:generate --verify
+      - run: pnpm -F @vbdhub/service2 run build:ts
+      - run: pnpm -F @vbdhub/sync run build
+      - run: node --test packages/sync/test/database.test.mjs
