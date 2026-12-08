@@ -23,9 +23,7 @@ allowBuilds:
   '@ibm/plex-sans-thai-looped': true
   '@ibm/plex-serif': true
   '@parcel/watcher': true
-  '@prisma/engines': true
   '@sentry/cli': true
   esbuild: true
-  prisma: true
   sharp: true
   unrs-resolver: true

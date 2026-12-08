@@ -1,4 +1,5 @@
-import { createPrismaClient, type DatasetCategory, type Prisma } from '@vbdhub/db';
+import { createDatabase, type DatasetCategory, type JsonObject } from '@vbdhub/db';
+import { upsertDatasetRow } from './shared/dataset.js';
 import { parse } from 'csv-parse';
 import { createDatasetTaxaLinker } from './shared/taxonomy.js';
 import { upsertSpatialGeometry, type Coordinate } from './shared/spatial.js';
@@ -65,7 +66,7 @@ interface DatasetSnapshot {
   speciesNames: string[];
   coordinates: Coordinate[];
   recordCount: number;
-  raw: Prisma.InputJsonObject;
+  raw: JsonObject;
 }
 
 interface DatasetAccumulator {
@@ -86,8 +87,6 @@ interface DatasetAccumulator {
 export const hubSyncJob: JobDefinition = {
   name: 'hub',
   async run({ logger }) {
-    const prisma = createPrismaClient();
-
     const {
       S3_BUCKET_NAME: bucket,
       S3_ACCESS_KEY_ID: accessKey,
@@ -103,7 +102,8 @@ export const hubSyncJob: JobDefinition = {
       secretKey,
       bucket
     });
-    const linkDatasetTaxa = createDatasetTaxaLinker(prisma);
+    const db = createDatabase();
+    const linkDatasetTaxa = createDatasetTaxaLinker(db);
     let failed = 0;
 
     try {
@@ -117,8 +117,18 @@ export const hubSyncJob: JobDefinition = {
       for (const dataset of datasets) {
         try {
           const snapshot = await processDataset(storage, dataset);
-          const datasetRecord = await upsertDataset(prisma, snapshot);
-          await upsertSpatialGeometry(prisma, datasetRecord.id, snapshot.coordinates);
+          const datasetRecord = await upsertDatasetRow(db, HUB_SOURCE_DB, snapshot.sourceKey, {
+            category: snapshot.category,
+            title: snapshot.title,
+            description: snapshot.description,
+            sourceUrl: snapshot.sourceUrl,
+            doi: snapshot.doi,
+            publisher: snapshot.publisher,
+            license: snapshot.license,
+            publishedAt: snapshot.publishedAt,
+            raw: snapshot.raw
+          });
+          await upsertSpatialGeometry(db, datasetRecord.id, snapshot.coordinates);
 
           const taxaLinked = await linkDatasetTaxa(datasetRecord.id, snapshot.speciesNames);
 
@@ -142,7 +152,7 @@ export const hubSyncJob: JobDefinition = {
 
       if (failed > 0) throw new Error(`Hub dataset sync failures: ${failed}`);
     } finally {
-      await prisma.$disconnect();
+      await db.destroy();
     }
   }
 };
@@ -316,38 +326,6 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, string
 
 function stringifyCell(value: unknown): string {
   return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
-}
-
-async function upsertDataset(
-  prisma: ReturnType<typeof createPrismaClient>,
-  snapshot: DatasetSnapshot
-) {
-  const datasetData = {
-    category: snapshot.category,
-    title: snapshot.title,
-    description: snapshot.description,
-    sourceUrl: snapshot.sourceUrl,
-    doi: snapshot.doi,
-    publisher: snapshot.publisher,
-    license: snapshot.license,
-    publishedAt: snapshot.publishedAt,
-    raw: snapshot.raw
-  };
-
-  return prisma.dataset.upsert({
-    where: {
-      sourceDb_sourceKey: {
-        sourceDb: HUB_SOURCE_DB,
-        sourceKey: snapshot.sourceKey
-      }
-    },
-    create: {
-      sourceDb: HUB_SOURCE_DB,
-      sourceKey: snapshot.sourceKey,
-      ...datasetData
-    },
-    update: datasetData
-  });
 }
 
 function extractSpeciesName(record: Record<string, string>): string | null {

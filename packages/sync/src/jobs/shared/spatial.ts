@@ -1,4 +1,5 @@
-import { createPrismaClient } from '@vbdhub/db';
+import type { Database } from '@vbdhub/db';
+import { sql } from 'kysely';
 
 export interface Coordinate {
   lat: number;
@@ -6,17 +7,17 @@ export interface Coordinate {
 }
 
 export async function upsertSpatialGeometry(
-  prisma: ReturnType<typeof createPrismaClient>,
+  db: Database,
   datasetId: string,
   coordinates: Coordinate[]
 ): Promise<void> {
   if (coordinates.length === 0) {
-    await prisma.$executeRaw`
+    await sql`
       UPDATE "Dataset"
       SET "spatialGeom" = NULL
       WHERE "id" = ${datasetId}
         AND "spatialGeom" IS NOT NULL
-    `;
+    `.execute(db);
     return;
   }
 
@@ -27,9 +28,8 @@ export async function upsertSpatialGeometry(
     coordinates: coordinates.map((point) => [point.lon, point.lat])
   });
 
-  // Prisma cannot model PostGIS geometry columns directly. Create a candidate
-  // geometry and update only when it differs, avoiding needless GiST index writes.
-  await prisma.$executeRaw`
+  // Update only when the geometry differs to avoid needless GiST index writes.
+  await sql`
     WITH input AS (
       SELECT ST_SetSRID(ST_GeomFromGeoJSON(${geoJson}), 4326) AS geom
     )
@@ -38,5 +38,5 @@ export async function upsertSpatialGeometry(
     FROM input
     WHERE "Dataset"."id" = ${datasetId}
       AND "Dataset"."spatialGeom" IS DISTINCT FROM input.geom
-  `;
+  `.execute(db);
 }

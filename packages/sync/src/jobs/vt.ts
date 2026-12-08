@@ -1,4 +1,5 @@
-import { createPrismaClient, type DatasetCategory, type Prisma } from '@vbdhub/db';
+import { createDatabase, type DatasetCategory, type JsonObject } from '@vbdhub/db';
+import { upsertDatasetRow } from './shared/dataset.js';
 import ky from 'ky';
 import { Temporal } from 'temporal-polyfill';
 import { z } from 'zod';
@@ -40,8 +41,8 @@ type VecTraitsDatasetRow = z.infer<typeof vecTraitsDatasetRowSchema>;
 export const vtSyncJob: JobDefinition = {
   name: 'vt',
   async run({ logger }) {
-    const prisma = createPrismaClient();
-    const linkDatasetTaxa = createDatasetTaxaLinker(prisma);
+    const db = createDatabase();
+    const linkDatasetTaxa = createDatasetTaxaLinker(db);
     let failed = 0;
 
     try {
@@ -88,22 +89,9 @@ export const vtSyncJob: JobDefinition = {
             raw: buildRawPayload(rows, temporalCoverage)
           };
 
-          const dataset = await prisma.dataset.upsert({
-            where: {
-              sourceDb_sourceKey: {
-                sourceDb: DB_NAME,
-                sourceKey
-              }
-            },
-            create: {
-              sourceDb: DB_NAME,
-              sourceKey,
-              ...datasetData
-            },
-            update: datasetData
-          });
+          const dataset = await upsertDatasetRow(db, DB_NAME, sourceKey, datasetData);
 
-          await upsertSpatialGeometry(prisma, dataset.id, coordinates);
+          await upsertSpatialGeometry(db, dataset.id, coordinates);
           const distinctTaxaMatched = await linkDatasetTaxa(dataset.id, speciesNames);
 
           logger.info(
@@ -126,7 +114,7 @@ export const vtSyncJob: JobDefinition = {
 
       if (failed > 0) throw new Error(`VecTraits dataset sync failures: ${failed}`);
     } finally {
-      await prisma.$disconnect();
+      await db.destroy();
     }
   }
 };
@@ -145,7 +133,7 @@ async function fetchVecTraitsDatasetIds(): Promise<number[]> {
 async function fetchVecTraitsDatasetRows(datasetId: number): Promise<VecTraitsDatasetRow[]> {
   // This endpoint returns all rows in one response; page parameters are ignored.
   return (
-    await ky(`${VECTRAITS_BASE_URL}/vectraits-dataset/${datasetId}/`).json(
+    await ky(`${VECTRAITS_BASE_URL}/vectraits-dataset/${datasetId}/`, { timeout: 180_000 }).json(
       vecTraitsDatasetResponseSchema
     )
   ).results;
@@ -258,7 +246,7 @@ function buildVtDescription(rows: VecTraitsDatasetRow[]): string | null {
 function buildRawPayload(
   rows: VecTraitsDatasetRow[],
   temporalCoverage: TemporalCoverage
-): Prisma.InputJsonObject {
+): JsonObject {
   const traits = collectUniqueValues(rows, (row) => row.OriginalTraitName);
   const habitats = collectUniqueValues(rows, (row) => row.Habitat);
   const labFieldValues = collectUniqueValues(rows, (row) => row.LabField);
@@ -284,7 +272,7 @@ function buildRawPayload(
       startDate: temporalCoverage.startDate?.toISOString().slice(0, 10) ?? null,
       endDate: temporalCoverage.endDate?.toISOString().slice(0, 10) ?? null
     }
-  } satisfies Prisma.InputJsonObject;
+  };
 }
 
 function collectUniqueValues(

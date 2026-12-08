@@ -2,16 +2,18 @@
   "name": "vbdhub",
   "private": true,
   "version": "0.0.0",
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=22.23.4"
   },
   "scripts": {
     "dev:web": "pnpm -F @vbdhub/web run dev",
     "dev:service2": "pnpm -F @vbdhub/service2 run dev",
-    "db:prisma:generate": "pnpm -F @vbdhub/db run prisma:generate",
-    "db:prisma:migrate:dev": "pnpm -F @vbdhub/db run prisma:migrate:dev",
-    "db:prisma:migrate:deploy": "pnpm -F @vbdhub/db run prisma:migrate:deploy"
+    "db:new": "pnpm --filter @vbdhub/db run db:new",
+    "db:migrate": "pnpm --filter @vbdhub/db run db:migrate",
+    "db:status": "pnpm --filter @vbdhub/db run db:status",
+    "db:generate": "pnpm --filter @vbdhub/db run db:generate",
+    "db:sync": "pnpm db:migrate && pnpm db:generate"
   },
   "prettier": {
     "singleQuote": true,
