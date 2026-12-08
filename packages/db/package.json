@@ -12,21 +12,22 @@
     }
   },
   "scripts": {
-    "build": "pnpm run prisma:generate && tsc",
-    "prisma:generate": "prisma generate",
-    "prisma:migrate:dev": "prisma migrate dev",
-    "prisma:migrate:deploy": "prisma migrate deploy"
+    "build": "tsc",
+    "db:new": "dbmate --migrations-dir migrations new",
+    "db:migrate": "dbmate --migrations-dir migrations --no-dump-schema --migration-lock migrate --strict",
+    "db:status": "dbmate --migrations-dir migrations status --strict",
+    "db:generate": "kysely-codegen"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.10.1",
-    "@prisma/client": "^7.10.1"
+    "dbmate": "^2.38.2",
+    "kysely": "^0.29.9",
+    "pg": "^8.23.0"
   },
   "devDependencies": {
     "@tsconfig/node22": "^22.0.6",
     "@types/node": "^22.20.4",
-    "dotenv": "^18.0.9",
-    "prisma": "^7.10.1",
-    "tsx": "^4.23.15",
+    "@types/pg": "^8.23.1",
+    "kysely-codegen": "^0.20.0",
     "typescript": "^6.0.3"
   }
 }

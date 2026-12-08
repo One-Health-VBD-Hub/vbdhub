@@ -8,10 +8,10 @@ export default fp(
   async (fastify) => {
     fastify.decorate(
       'datasetService',
-      buildDatasetService({ prisma: fastify.prisma, cache: fastify.cache })
+      buildDatasetService({ db: fastify.db, cache: fastify.cache })
     );
   },
-  { name: 'datasets', dependencies: ['prisma', 'cache'] }
+  { name: 'datasets', dependencies: ['db', 'cache'] }
 );
 
 declare module 'fastify' {

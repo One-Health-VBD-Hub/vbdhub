@@ -1,9 +1,5 @@
-import {
-  PrismaClient,
-  type DatasetCategory,
-  type Prisma,
-  type SourceDb
-} from '@vbdhub/db';
+import type { Database, DatasetCategory, SourceDb } from '@vbdhub/db';
+import { sql } from 'kysely';
 import type Keyv from 'keyv';
 import { normalizeWktForGbif } from './geometry';
 import {
@@ -11,7 +7,6 @@ import {
   type DatasetDetail
 } from '../datasets/datasets.service';
 
-const MAX_TEXT_MATCH_CANDIDATES = 50_000;
 const GBIF_API_BASE_URL = 'https://api.gbif.org/v1/';
 const GBIF_REQUEST_TIMEOUT_MS = 10_000;
 const GBIF_OCCURRENCE_FACET_LIMIT = 1_200_000;
@@ -230,10 +225,10 @@ const mapWithConcurrency = async <T, R>({
 };
 
 export const buildSearchService = ({
-  prisma,
+  db,
   cache
 }: {
-  prisma: PrismaClient;
+  db: Database;
   cache: Keyv;
 }) => {
   const expandTaxonomyGbifIds = async (
@@ -248,25 +243,23 @@ export const buildSearchService = ({
       return cached;
     }
 
-    const matchingTaxa = await prisma.taxon.findMany({
-      where: {
-        OR: [
-          { gbifTaxonId: { in: normalizedTaxonomyGbifIds } },
-          { kingdomId: { in: normalizedTaxonomyGbifIds } },
-          { phylumId: { in: normalizedTaxonomyGbifIds } },
-          { classId: { in: normalizedTaxonomyGbifIds } },
-          { orderId: { in: normalizedTaxonomyGbifIds } },
-          { familyId: { in: normalizedTaxonomyGbifIds } },
-          { genusId: { in: normalizedTaxonomyGbifIds } }
-        ]
-      },
-      select: {
-        gbifTaxonId: true
-      }
-    });
+    const matchingTaxa = await db
+      .selectFrom('Taxon')
+      .select('gbifTaxonId')
+      .where((eb) =>
+        eb.or([
+          eb('gbifTaxonId', 'in', normalizedTaxonomyGbifIds),
+          eb('kingdomId', 'in', normalizedTaxonomyGbifIds),
+          eb('phylumId', 'in', normalizedTaxonomyGbifIds),
+          eb('classId', 'in', normalizedTaxonomyGbifIds),
+          eb('orderId', 'in', normalizedTaxonomyGbifIds),
+          eb('familyId', 'in', normalizedTaxonomyGbifIds),
+          eb('genusId', 'in', normalizedTaxonomyGbifIds)
+        ])
+      )
+      .execute();
 
-    const expandedTaxonomyGbifIds = [...new Set(matchingTaxa.map((taxon) => taxon.gbifTaxonId))]
-      .sort((a, b) => a - b);
+    const expandedTaxonomyGbifIds = matchingTaxa.map((taxon) => taxon.gbifTaxonId);
     await cache.set(cacheKey, expandedTaxonomyGbifIds, TAXON_DESCENDANT_CACHE_TTL_MS);
     return expandedTaxonomyGbifIds;
   };
@@ -282,112 +275,92 @@ export const buildSearchService = ({
       return emptyProviderResult();
     }
 
-    // Build filters incrementally so each optional criterion composes with AND semantics.
-    const andConditions: Prisma.DatasetWhereInput[] = [];
+    let query = db.selectFrom('Dataset');
 
     if (input.query) {
       if (input.queryMode === 'fulltext') {
-        let fullTextMatchIds: { id: string }[];
-        try {
-          // Use PostgreSQL FTS for ranking-ready token search over key text fields.
-          fullTextMatchIds = await prisma.$queryRaw<{ id: string }[]>`
-            SELECT "id"
-            FROM "Dataset"
-            WHERE to_tsvector(
+        const term = input.query;
+        if (term.includes('\0')) {
+          throw new SearchValidationError('query is not valid for full-text search');
+        }
+        query = query.where(
+          (eb) => sql<boolean>`
+            to_tsvector(
               'english',
               concat_ws(
                 ' ',
-                coalesce("title", ''),
-                coalesce("description", ''),
-                coalesce("publisher", ''),
-                coalesce("doi", ''),
-                coalesce("sourceKey", '')
+                coalesce(${eb.ref('title')}, ''),
+                coalesce(${eb.ref('description')}, ''),
+                coalesce(${eb.ref('publisher')}, ''),
+                coalesce(${eb.ref('doi')}, ''),
+                coalesce(${eb.ref('sourceKey')}, '')
               )
-            ) @@ websearch_to_tsquery('english', ${input.query})
-            LIMIT ${MAX_TEXT_MATCH_CANDIDATES}
-          `;
-        } catch {
-          // Invalid tsquery syntax should be a client error, not an internal failure.
-          throw new SearchValidationError(
-            'query is not valid for full-text search'
-          );
-        }
-
-        // Short-circuit avoids running count/findMany when FTS produced no candidates.
-        if (!fullTextMatchIds.length) return emptyProviderResult();
-        andConditions.push({ id: { in: fullTextMatchIds.map((row) => row.id) } });
+            ) @@ websearch_to_tsquery('english', ${term})
+          `
+        );
       } else {
-        const stringFilter =
-          input.queryMode === 'exact'
-            ? { equals: input.query, mode: 'insensitive' as const }
-            : { contains: input.query, mode: 'insensitive' as const };
-
-        andConditions.push({
-          OR: [
-            { title: stringFilter },
-            { description: stringFilter },
-            { publisher: stringFilter },
-            { doi: stringFilter },
-            { sourceKey: stringFilter }
-          ]
-        });
+        const pattern = input.queryMode === 'exact' ? input.query : `%${input.query}%`;
+        query = query.where((eb) =>
+          eb.or([
+            eb('title', 'ilike', pattern),
+            eb('description', 'ilike', pattern),
+            eb('publisher', 'ilike', pattern),
+            eb('doi', 'ilike', pattern),
+            eb('sourceKey', 'ilike', pattern)
+          ])
+        );
       }
     }
 
     if (input.category?.length) {
-      andConditions.push({ category: { in: input.category } });
+      query = query.where('category', 'in', input.category);
     }
 
     if (input.sourceDb?.length) {
-      andConditions.push({ sourceDb: { in: input.sourceDb } });
+      query = query.where('sourceDb', 'in', input.sourceDb);
     }
 
-    if (input.publishedFrom || input.publishedTo) {
-      const range: Prisma.DateTimeNullableFilter<'Dataset'> = {};
-      if (input.publishedFrom) range.gte = input.publishedFrom;
-      // `lt next day` implements an inclusive `publishedTo` for date-only inputs.
-      if (input.publishedTo)
-        range.lt = normalizeInclusiveDateUpperBound(input.publishedTo);
-
-      if (input.includeWithoutPublished) {
-        andConditions.push({
-          OR: [{ publishedAt: range }, { publishedAt: null }]
-        });
-      } else {
-        andConditions.push({ publishedAt: range });
-      }
+    const publishedFrom = input.publishedFrom?.toISOString();
+    // The next day is the exclusive upper bound for date-only inputs.
+    const publishedTo = input.publishedTo
+      ? normalizeInclusiveDateUpperBound(input.publishedTo).toISOString()
+      : undefined;
+    if (publishedFrom || publishedTo) {
+      query = query.where((eb) => {
+        const range = eb.and([
+          ...(publishedFrom ? [eb('publishedAt', '>=', sql<Date>`${publishedFrom}::timestamp`)] : []),
+          ...(publishedTo ? [eb('publishedAt', '<', sql<Date>`${publishedTo}::timestamp`)] : [])
+        ]);
+        return input.includeWithoutPublished ? eb.or([range, eb('publishedAt', 'is', null)]) : range;
+      });
     }
 
     // Match datasets whose temporal coverage overlaps the requested interval.
     if (input.temporalFrom) {
-      andConditions.push({ temporalEnd: { gte: input.temporalFrom } });
+      query = query.where('temporalEnd', '>=', input.temporalFrom.toISOString().slice(0, 10));
     }
     if (input.temporalTo) {
-      andConditions.push({ temporalStart: { lte: input.temporalTo } });
+      query = query.where('temporalStart', '<=', input.temporalTo.toISOString().slice(0, 10));
     }
 
     if (input.taxonomyGbifIds?.length) {
-      const expandedTaxonomyGbifIds = await expandTaxonomyGbifIds(
-        input.taxonomyGbifIds
-      );
+      const expandedTaxonomyGbifIds = await expandTaxonomyGbifIds(input.taxonomyGbifIds);
       if (!expandedTaxonomyGbifIds.length) return emptyProviderResult();
 
-      andConditions.push({
-        taxa: {
-          some: {
-            gbifTaxonId: {
-              in: expandedTaxonomyGbifIds
-            }
-          }
-        }
-      });
+      query = query.where(({ exists, selectFrom }) =>
+        exists(
+          selectFrom('DatasetTaxon')
+            .select('datasetId')
+            .whereRef('datasetId', '=', 'Dataset.id')
+            .where('gbifTaxonId', '=', sql<number>`any(${expandedTaxonomyGbifIds}::int[])`)
+        )
+      );
     }
 
     if (input.geometry) {
       let intersectingIds: { id: string }[];
       try {
-        // Spatial filtering is delegated to PostGIS using intersection semantics.
-        intersectingIds = await prisma.$queryRaw<{ id: string }[]>`
+        const result = await sql<{ id: string }>`
           SELECT "id"
           FROM "Dataset"
           WHERE "spatialGeom" IS NOT NULL
@@ -395,51 +368,44 @@ export const buildSearchService = ({
               "spatialGeom",
               ST_SetSRID(ST_GeomFromText(${input.geometry}), 4326)
             )
-        `;
+        `.execute(db);
+        intersectingIds = result.rows;
       } catch {
-        throw new SearchValidationError(
-          'geometry must be a valid WKT Polygon or MultiPolygon'
-        );
+        throw new SearchValidationError('geometry must be a valid WKT Polygon or MultiPolygon');
       }
 
-      // No spatial hits means no need to execute paginated query.
       if (!intersectingIds.length) return emptyProviderResult();
-      andConditions.push({ id: { in: intersectingIds.map((row) => row.id) } });
+      query = query.where('id', '=', sql<string>`any(${intersectingIds.map((row) => row.id)}::text[])`);
     }
 
-    const where: Prisma.DatasetWhereInput =
-      andConditions.length > 0 ? { AND: andConditions } : {};
-
+    const countQuery = query.select(({ fn }) => fn.countAll<string>().as('total'));
     if (window.take <= 0) {
-      return {
-        total: await prisma.dataset.count({ where }),
-        items: []
-      };
+      const { total } = await countQuery.executeTakeFirstOrThrow();
+      return { total: Number(total), items: [] };
     }
 
-    // Execute count + page query in one transaction for consistency.
-    const [total, datasets] = await prisma.$transaction([
-      prisma.dataset.count({ where }),
-      prisma.dataset.findMany({
-        where,
-        skip: window.skip,
-        take: window.take,
-        orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
-        select: {
-          id: true,
-          sourceKey: true,
-          sourceDb: true,
-          category: true,
-          title: true,
-          description: true,
-          doi: true,
-          publisher: true,
-          publishedAt: true,
-          temporalStart: true,
-          temporalEnd: true
-        }
-      })
-    ]);
+    const [total, datasets] = await db.transaction().execute(async (trx) => {
+      const { rows: counts } = await trx.executeQuery(countQuery.compile());
+      const pageQuery = query
+        .select([
+          'id',
+          'sourceKey',
+          'sourceDb',
+          'category',
+          'title',
+          'description',
+          'doi',
+          'publisher',
+          'publishedAt',
+          'temporalStart',
+          'temporalEnd'
+        ])
+        .orderBy('id')
+        .offset(window.skip)
+        .limit(window.take);
+      const { rows } = await trx.executeQuery(pageQuery.compile());
+      return [Number(counts[0].total), rows] as const;
+    });
 
     return {
       total,
@@ -453,8 +419,8 @@ export const buildSearchService = ({
         doi: dataset.doi ?? undefined,
         publisher: dataset.publisher ?? undefined,
         publishedAt: dataset.publishedAt?.toISOString(),
-        temporalStart: dataset.temporalStart?.toISOString().slice(0, 10),
-        temporalEnd: dataset.temporalEnd?.toISOString().slice(0, 10)
+        temporalStart: dataset.temporalStart ?? undefined,
+        temporalEnd: dataset.temporalEnd ?? undefined
       }))
     };
   };
