@@ -300,7 +300,7 @@ export default function Layout({
           </SideNav>
         </Header>
       </div>
-      {!path.includes('forum') && !path.includes('auth') && (
+      {!path.includes('forum') && !path.includes('auth') && path !== '/search/explore' && (
         <ActionableNotification
           className='fixed top-20 right-5 z-10000 min-w-85'
           aria-label='closes notification'

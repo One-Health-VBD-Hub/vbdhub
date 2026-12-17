@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useSearchResults } from '@/lib/hooks/useSearchResults';
 import { useGbifTaxonomyItems } from '@/lib/hooks/useGbifTaxonomyItems';
 import {
@@ -12,7 +13,7 @@ import {
   Switch
 } from '@carbon/react';
 import FilterPanel from '@/app/(main)/search/FilterPanel';
-import { Filter } from '@carbon/icons-react';
+import { ChartBar, Filter } from '@carbon/icons-react';
 import {
   useCategory,
   useCurrentPage,
@@ -129,6 +130,17 @@ function SearchPage() {
         </div>
 
         <div className='min-w-0 flex-1'>
+          <div className='flex justify-end'>
+            <Button
+              as={Link}
+              href='/search/explore'
+              kind='ghost'
+              size='sm'
+              renderIcon={ChartBar}
+            >
+              Evidence Explorer
+            </Button>
+          </div>
           {/*<SearchBar className='mb-4' />*/}
           <ContentSwitcher
             className='my-2'

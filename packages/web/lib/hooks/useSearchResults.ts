@@ -3,6 +3,7 @@ import { SearchRequestBody, SearchResults } from '@/types/search';
 import { Filters } from '@/app/(main)/search/FilterPanel';
 import { stringify, GeoJSONPolygon } from 'wellknown';
 import { Feature } from 'geojson';
+import { searchCatalogue } from '@/lib/searchCatalogue';
 
 interface UseSearchResultsProps {
   query: string | null;
@@ -35,7 +36,7 @@ export const useSearchResults = ({
     queryKey: [query, page, filters, limit],
     staleTime: 30 * 60 * 1000, // cache results for 30 minutes
     placeholderData: keepPreviousData,
-    queryFn: async (): Promise<SearchResults> => {
+    queryFn: async ({ signal }): Promise<SearchResults> => {
       const start = performance.now();
       const body: SearchRequestBody = {
         page,
@@ -82,20 +83,9 @@ export const useSearchResults = ({
         body.taxonomyGbifIds = taxonomyGbifIds;
       }
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/search-new`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json'
-          },
-          body: JSON.stringify(body)
-        }
-      );
-      if (!response.ok) throw new Error('Network response was not ok');
-
+      const results = await searchCatalogue(body, signal);
       const end = performance.now();
-      return { ...(await response.json()), duration: end - start };
+      return { ...results, duration: end - start };
     }
   });
 };

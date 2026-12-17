@@ -27,7 +27,10 @@
 @use '@carbon/react/scss/components/toggletip';
 @use '@carbon/react/scss/components/multiselect';
 @use '@carbon/react/scss/components/dropdown';
+@use '@carbon/react/scss/components/select';
+@use '@carbon/react/scss/components/data-table';
 @use '@carbon/react/scss/components/skeleton-styles';
+@use '@carbon/react/scss/grid';
 
 // DO NOT USE because this contains a weird reset that breaks Tailwind (font sizes do not apply to Tile component)
 // but if not present this break the Snippet component (fonts not loading)

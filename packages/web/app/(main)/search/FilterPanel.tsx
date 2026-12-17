@@ -39,7 +39,7 @@ import {
   useExactOnly
 } from '@/app/(main)/search/useSearchFilters';
 import MapboxMap from '@/components/maps/MapboxMap';
-import { TaxonomyItem } from '@/lib/gbif/taxonomy';
+import { suggestTaxa, type TaxonomyItem } from '@/lib/gbif/taxonomy';
 
 export interface Filters {
   geometry: Record<string, GeoJSONFeature>;
@@ -531,13 +531,7 @@ export function TaxonomyMultiSelect({
     queryKey: ['suggestedTaxonNames', debouncedInput],
     placeholderData: keepPreviousData,
     staleTime: 30 * 60 * 1000, // cache results for 30 minutes
-    queryFn: async (): Promise<TaxonomyItem[]> => {
-      const response = await fetch(
-        `https://api.gbif.org/v1/species/suggest?q=${debouncedInput}&status=accepted&limit=10`
-      );
-      if (!response.ok) throw new Error('Network response was not ok');
-      return response.json();
-    },
+    queryFn: ({ signal }) => suggestTaxa(debouncedInput, signal),
     enabled: !!debouncedInput
   });
 

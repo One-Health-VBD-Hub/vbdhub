@@ -32,6 +32,8 @@ export interface SearchDatasetItem {
   doi?: string;
   publisher?: string;
   publishedAt?: string;
+  temporalStart?: string;
+  temporalEnd?: string;
 }
 
 export interface SearchResultsMeta {
